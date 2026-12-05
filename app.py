@@ -1,3 +1,4 @@
+
 # -*- coding: utf-8 -*-
 
 import os
@@ -32,6 +33,12 @@ VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 GRAPH_VERSION = os.environ.get("GRAPH_VERSION", "v20.0")
 GRAPH_URL = f"https://graph.facebook.com/{GRAPH_VERSION}/me/messages"
 
+LINKED_TRANSFER_ACCOUNTS = [
+    ("39652047181110086", "Hasko"),
+    ("28784219324599953", "Hassanmuhammad Alamin l."),
+    ("29539814742279786", "حسن محمد الامين"),
+]
+
 # ============================================================
 # GEMINI SETUP
 # ============================================================
@@ -49,6 +56,7 @@ clients = [genai.Client(api_key=key) for key in GEMINI_API_KEYS]
 current_key = 0
 key_lock = threading.Lock()
 
+
 def get_next_client():
     global current_key
     if not clients:
@@ -57,6 +65,7 @@ def get_next_client():
         client = clients[current_key]
         current_key = (current_key + 1) % len(clients)
         return client
+
 
 # ============================================================
 # CONSTANTS & SESSIONS
@@ -74,6 +83,7 @@ try:
 except Exception:
     traceback.print_exc()
 
+
 # ============================================================
 # HELPERS
 # ============================================================
@@ -82,6 +92,7 @@ def safe_filename(filename):
     filename = filename or "file"
     filename = os.path.basename(filename)
     return re.sub(r"[^\w\-. ]+", "_", filename, flags=re.UNICODE)
+
 
 def format_arabic_datetime(dt=None):
     if dt is None:
@@ -96,12 +107,13 @@ def format_arabic_datetime(dt=None):
     time_str = dt.strftime("%H:%M")
     return f"شهر {m_name}، يوم {day}، الساعة {time_str}"
 
+
 def build_explanation_info_text(exp):
     logs = exp.get("completion_logs", [])
     lines = [f"📊 عدد مرات إكتمال القراءة: {len(logs)}"]
     for idx, log_str in enumerate(logs, start=1):
         lines.append(f"▪️ إكتمال القراءة رقم {idx}: {log_str}")
-    
+
     last_page = exp.get("last_read_page", 0)
     last_at = exp.get("last_read_at")
     if last_page > 0:
@@ -113,6 +125,7 @@ def build_explanation_info_text(exp):
         lines.append("📄 لم يتم تحديد صفحة التوقف بعد.")
     return "\n".join(lines)
 
+
 def cleanup_directory(path):
     if not path:
         return
@@ -122,11 +135,17 @@ def cleanup_directory(path):
     except Exception:
         traceback.print_exc()
 
+
 def cleanup_session(sender_id):
     with session_lock:
         session = user_sessions.pop(sender_id, None)
     if session and session.get("output_dir"):
         cleanup_directory(session.get("output_dir"))
+    try:
+        database.clear_transfer_session(sender_id)
+    except Exception:
+        traceback.print_exc()
+
 
 def get_page_count(pdf_path):
     try:
@@ -135,6 +154,7 @@ def get_page_count(pdf_path):
     except Exception:
         traceback.print_exc()
         return 0
+
 
 # ============================================================
 # MESSENGER API
@@ -151,6 +171,7 @@ def send_message(sender_id, text):
         traceback.print_exc()
         return False
 
+
 def send_quick_replies(sender_id, text, options):
     if not PAGE_ACCESS_TOKEN:
         return False
@@ -162,6 +183,7 @@ def send_quick_replies(sender_id, text, options):
     except Exception:
         traceback.print_exc()
         return False
+
 
 def send_image_file(sender_id, image_path):
     if not PAGE_ACCESS_TOKEN:
@@ -179,18 +201,21 @@ def send_image_file(sender_id, image_path):
         traceback.print_exc()
         return False
 
+
 def get_facebook_name(sender_id):
     if not PAGE_ACCESS_TOKEN:
         return None
     try:
         url = f"https://graph.facebook.com/{sender_id}"
         res = requests.get(url, params={"fields": "first_name,last_name", "access_token": PAGE_ACCESS_TOKEN}, timeout=15)
-        if res.status_code != 200: return None
+        if res.status_code != 200:
+            return None
         data = res.json()
         name = f"{data.get('first_name', '')} {data.get('last_name', '')}".strip()
         return name or None
     except Exception:
         return None
+
 
 def download_file(url, output_dir, fallback_filename):
     try:
@@ -208,14 +233,15 @@ def download_file(url, output_dir, fallback_filename):
         if not filename:
             content_type = res.headers.get("Content-Type", "").split(";")[0].strip()
             ext = mimetypes.guess_extension(content_type)
-            if ext == ".ps": ext = ".pdf"
-            
+            if ext == ".ps":
+                ext = ".pdf"
+
             orig_ext = os.path.splitext(fallback_filename)[1]
             if orig_ext and orig_ext.lower() in ALLOWED_EXTENSIONS:
                 ext = orig_ext
             elif not ext:
                 ext = ".pptx"
-                
+
             base_name = os.path.splitext(fallback_filename)[0] or "file"
             filename = f"{base_name}{ext}"
 
@@ -225,12 +251,15 @@ def download_file(url, output_dir, fallback_filename):
         total = 0
         with open(input_path, "wb") as f:
             for chunk in res.iter_content(chunk_size=1024 * 1024):
-                if not chunk: continue
+                if not chunk:
+                    continue
                 total += len(chunk)
                 if total > MAX_DOWNLOAD_SIZE:
                     f.close()
-                    try: os.remove(input_path)
-                    except Exception: pass
+                    try:
+                        os.remove(input_path)
+                    except Exception:
+                        pass
                     return None, None
                 f.write(chunk)
 
@@ -310,13 +339,11 @@ def convert_to_pdf_if_needed(input_path, output_dir, extension):
 
         return None
 
-    # المحاولة الأولى: التحويل مباشرة إلى PDF
     pdf_path = convert(input_path, "pdf", "direct_pdf")
 
     if pdf_path:
         return pdf_path
 
-    # المحاولة الثانية: ملفات PPT القديمة فقط
     if extension == ".ppt":
         pptx_path = convert(
             input_path,
@@ -340,7 +367,7 @@ def convert_to_pdf_if_needed(input_path, output_dir, extension):
     )
 
     return None
-    
+
 
 # ============================================================
 # GEMINI GENERATION
@@ -350,17 +377,20 @@ def extract_json(text):
     text = text.strip()
     text = re.sub(r"^```(?:json)?", "", text, flags=re.IGNORECASE)
     text = re.sub(r"```$", "", text).strip()
-    
+
     start, end = text.find("{"), text.rfind("}")
     if start >= 0 and end > start:
-        try: return json.loads(text[start:end + 1])
-        except Exception: pass
+        try:
+            return json.loads(text[start:end + 1])
+        except Exception:
+            pass
 
     start, end = text.find("["), text.rfind("]")
     if start >= 0 and end > start:
         return json.loads(text[start:end + 1])
 
     raise ValueError("Gemini did not return valid JSON.")
+
 
 def generate_mcqs_from_file(file_path, count):
     prompt = f"""
@@ -406,11 +436,14 @@ def generate_mcqs_from_file(file_path, count):
                         last_error = exc
                         continue
             finally:
-                try: client.files.delete(name=uploaded.name)
-                except Exception: pass
+                try:
+                    client.files.delete(name=uploaded.name)
+                except Exception:
+                    pass
         except Exception as exc:
             last_error = exc
     raise RuntimeError(f"MCQ generation failed: {last_error}")
+
 
 def generate_mcqs_from_mistakes(mistakes, count=10):
     prompt = f"""
@@ -443,6 +476,7 @@ def generate_mcqs_from_mistakes(mistakes, count=10):
         except Exception as exc:
             last_error = exc
     raise RuntimeError(f"Could not generate mistake MCQs: {last_error}")
+
 
 # ============================================================
 # FILE HANDLING & CONVERSION
@@ -501,6 +535,7 @@ def handle_new_file(sender_id, attachment_url, fallback_filename):
         ["📷 تحويل إلى صور", "📖 الشرح", "❓ صنع أسئلة MCQs"]
     )
 
+
 def convert_to_images_on_demand(sender_id):
     with session_lock:
         session = user_sessions.get(sender_id)
@@ -531,6 +566,7 @@ def convert_to_images_on_demand(sender_id):
     except Exception:
         traceback.print_exc()
         return False
+
 
 def send_next_batch(sender_id):
     with session_lock:
@@ -564,9 +600,11 @@ def send_next_batch(sender_id):
     else:
         send_quick_replies(sender_id, f"📌 تم إرسال الصفحات من {start + 1} إلى {end} من أصل {total_pages}.", ["التالي", "إنهاء"])
 
+
 # ============================================================
 # QUIZ LOGIC
 # ============================================================
+
 def share_quiz(sender_id, quiz_id):
     code = database.create_quiz_share(quiz_id, sender_id)
 
@@ -583,6 +621,7 @@ def share_quiz(sender_id, quiz_id):
         f"استيراد {code}"
     )
 
+
 def quiz_preview(sender_id, quiz_data):
     title = quiz_data.get("title", "اختبار جديد")
     questions = quiz_data.get("questions", [])
@@ -591,6 +630,7 @@ def quiz_preview(sender_id, quiz_data):
         f"📝 تم إنشاء الاختبار.\n\n📌 الاسم: {title}\n❓ عدد الأسئلة: {len(questions)}",
         ["تغيير الاسم", "حفظ", "بدء الاختبار", "حذف الاختبار"]
     )
+
 
 def show_question(sender_id, attempt):
     quiz = database.get_quiz(attempt["quiz_id"], sender_id)
@@ -608,6 +648,7 @@ def show_question(sender_id, attempt):
     q = questions[index]
     text = f"📌 السؤال ({index + 1} من {len(questions)}):\n\n{q.get('question', '')}\n\n🌀 A. {q['options']['A']}\n🌀 B. {q['options']['B']}\n🌀 C. {q['options']['C']}\n🌀 D. {q['options']['D']}"
     send_quick_replies(sender_id, text, ["A", "B", "C", "D", "لا أعرف", "إيقاف"])
+
 
 def build_mistakes(quiz, attempt):
     questions = quiz["questions"]
@@ -628,6 +669,7 @@ def build_mistakes(quiz, attempt):
         })
     return mistakes
 
+
 def finish_quiz(sender_id, attempt):
     quiz = database.get_quiz(attempt["quiz_id"], sender_id)
     if not quiz:
@@ -639,6 +681,7 @@ def finish_quiz(sender_id, attempt):
         ["Make prompt", "Make MCQs for أخطائي", "إعادة الاختبار", "الخروج"]
     )
 
+
 def stop_quiz(sender_id, attempt):
     database.stop_attempt(attempt["id"], sender_id)
     send_quick_replies(
@@ -647,10 +690,12 @@ def stop_quiz(sender_id, attempt):
         ["مواصلة الاختبار", "Make MCQs for أخطائي", "إعادة الاختبار", "الخروج"]
     )
 
+
 def start_quiz(sender_id, quiz_id):
     attempt_id = database.create_attempt(sender_id, quiz_id)
     attempt = database.get_attempt(attempt_id, sender_id)
     show_question(sender_id, attempt)
+
 
 def resume_quiz(sender_id, attempt):
     database.update_attempt(
@@ -659,6 +704,8 @@ def resume_quiz(sender_id, attempt):
         attempt["unanswered_count"], attempt["answers"], "active"
     )
     show_question(sender_id, database.get_attempt(attempt["id"], sender_id))
+
+
 def answer_question(sender_id, choice):
     attempt = database.get_active_attempt(sender_id)
     if not attempt:
@@ -666,7 +713,8 @@ def answer_question(sender_id, choice):
         return
 
     quiz = database.get_quiz(attempt["quiz_id"], sender_id)
-    if not quiz: return
+    if not quiz:
+        return
 
     questions = quiz["questions"]
     index = attempt["current_index"]
@@ -710,14 +758,93 @@ def answer_question(sender_id, choice):
         time.sleep(0.4)
         show_question(sender_id, updated)
 
+
 # ============================================================
-# MISTAKES & WALLET
+# MISTAKES, WALLET & ACCOUNT TRANSFER
 # ============================================================
-LINKED_TRANSFER_ACCOUNTS = [
-    ("39652047181110086", "Hasko"),
-    ("28784219324599953", "Hassanmuhammad Alamin l."),
-    ("29539814742279786", "حسن محمد الامين"),
-]
+
+def make_mistakes_prompt(sender_id):
+    attempt = database.get_active_attempt(sender_id)
+    if not attempt:
+        conn = database.get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT id, quiz_id, current_index, correct_count, wrong_count, unanswered_count, answers_json
+                    FROM quiz_attempts WHERE sender_id = %s AND status IN ('completed', 'stopped')
+                    ORDER BY updated_at DESC LIMIT 1
+                """, (sender_id,))
+                row = cur.fetchone()
+                if not row:
+                    send_message(sender_id, "❌ لا توجد نتيجة اختبار.")
+                    return
+                attempt = {"id": row[0], "quiz_id": row[1], "current_index": row[2], "correct_count": row[3], "wrong_count": row[4], "unanswered_count": row[5], "answers": json.loads(row[6] or "[]")}
+        finally:
+            conn.close()
+
+    quiz = database.get_quiz(attempt["quiz_id"], sender_id)
+    if not quiz:
+        return
+
+    mistakes = build_mistakes(quiz, attempt)
+    if not mistakes:
+        send_message(sender_id, "🎉 لا توجد أخطاء في هذا الاختبار.")
+        return
+
+    lines = ["I want to study my mistakes from this MCQ quiz.\n", "MY MISTAKES:\n"]
+    for num, m in enumerate(mistakes, start=1):
+        lines.append(f"{num}. {m['question']}\nOptions: {m['options']}\nMy answer: {m['student_answer']}\nCorrect answer: {m['correct_answer']}\nExplanation: {m['explanation']}\n")
+
+    send_message(sender_id, "\n".join(lines))
+
+
+def create_mistake_mcqs(sender_id):
+    conn = database.get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, quiz_id, current_index, correct_count, wrong_count, unanswered_count, answers_json
+                FROM quiz_attempts WHERE sender_id = %s AND status IN ('completed', 'stopped')
+                ORDER BY updated_at DESC LIMIT 1
+            """, (sender_id,))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        send_message(sender_id, "❌ لا توجد نتيجة اختبار سابقة.")
+        return
+
+    attempt = {"id": row[0], "quiz_id": row[1], "answers": json.loads(row[6] or "[]")}
+    parent_quiz_id = attempt["quiz_id"]
+    quiz = database.get_quiz(parent_quiz_id, sender_id)
+    if not quiz:
+        return
+
+    mistakes = build_mistakes(quiz, attempt)
+    if not mistakes:
+        send_message(sender_id, "🎉 لا توجد أخطاء لإنشاء أسئلة جديدة منها.")
+        return
+
+    send_message(sender_id, "⏳ جارٍ إنشاء MCQs جديدة تركز على الأخطاء...")
+    try:
+        generated = generate_mcqs_from_mistakes(mistakes, 10)
+        title, questions = generated.get("title", "MCQs for أخطائي"), generated.get("questions", [])
+        if not questions:
+            raise RuntimeError("No questions generated.")
+
+        with session_lock:
+            user_sessions[sender_id] = {
+                "state": "QUIZ_DRAFT",
+                "draft_quiz": {"title": title, "questions": questions},
+                "source_filename": "Mistakes",
+                "parent_quiz_id": parent_quiz_id
+            }
+        quiz_preview(sender_id, {"title": title, "questions": questions})
+    except Exception:
+        traceback.print_exc()
+        send_message(sender_id, "❌ تعذر إنشاء MCQs من الأخطاء.")
+
 
 def parse_transfer_indices(text, max_len):
     cleaned = (text or "").strip().lower()
@@ -734,6 +861,7 @@ def parse_transfer_indices(text, max_len):
             seen.add(idx)
             result.append(idx)
     return result
+
 
 def start_transfer_menu(sender_id, item_type):
     if item_type == "quizzes":
@@ -759,6 +887,7 @@ def start_transfer_menu(sender_id, item_type):
             page = item.get("last_read_page") or 0
             lines.append(f"{idx}) {item['title']} (صفحة {page})")
         send_quick_replies(sender_id, "\n".join(lines), ["الكل", "إلغاء"])
+
 
 def handle_active_transfer(sender_id, text):
     session = database.get_transfer_session(sender_id)
@@ -829,83 +958,6 @@ def handle_active_transfer(sender_id, text):
 
     return False
 
-def make_mistakes_prompt(sender_id):
-    attempt = database.get_active_attempt(sender_id)
-    if not attempt:
-        conn = database.get_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT id, quiz_id, current_index, correct_count, wrong_count, unanswered_count, answers_json
-                    FROM quiz_attempts WHERE sender_id = %s AND status IN ('completed', 'stopped')
-                    ORDER BY updated_at DESC LIMIT 1
-                """, (sender_id,))
-                row = cur.fetchone()
-                if not row:
-                    send_message(sender_id, "❌ لا توجد نتيجة اختبار.")
-                    return
-                attempt = {"id": row[0], "quiz_id": row[1], "current_index": row[2], "correct_count": row[3], "wrong_count": row[4], "unanswered_count": row[5], "answers": json.loads(row[6] or "[]")}
-        finally:
-            conn.close()
-
-    quiz = database.get_quiz(attempt["quiz_id"], sender_id)
-    if not quiz: return
-
-    mistakes = build_mistakes(quiz, attempt)
-    if not mistakes:
-        send_message(sender_id, "🎉 لا توجد أخطاء في هذا الاختبار.")
-        return
-
-    lines = ["I want to study my mistakes from this MCQ quiz.\n", "MY MISTAKES:\n"]
-    for num, m in enumerate(mistakes, start=1):
-        lines.append(f"{num}. {m['question']}\nOptions: {m['options']}\nMy answer: {m['student_answer']}\nCorrect answer: {m['correct_answer']}\nExplanation: {m['explanation']}\n")
-
-    send_message(sender_id, "\n".join(lines))
-
-def create_mistake_mcqs(sender_id):
-    conn = database.get_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT id, quiz_id, current_index, correct_count, wrong_count, unanswered_count, answers_json
-                FROM quiz_attempts WHERE sender_id = %s AND status IN ('completed', 'stopped')
-                ORDER BY updated_at DESC LIMIT 1
-            """, (sender_id,))
-            row = cur.fetchone()
-    finally:
-        conn.close()
-
-    if not row:
-        send_message(sender_id, "❌ لا توجد نتيجة اختبار سابقة.")
-        return
-
-    attempt = {"id": row[0], "quiz_id": row[1], "answers": json.loads(row[6] or "[]")}
-    parent_quiz_id = attempt["quiz_id"]
-    quiz = database.get_quiz(parent_quiz_id, sender_id)
-    if not quiz: return
-
-    mistakes = build_mistakes(quiz, attempt)
-    if not mistakes:
-        send_message(sender_id, "🎉 لا توجد أخطاء لإنشاء أسئلة جديدة منها.")
-        return
-
-    send_message(sender_id, "⏳ جارٍ إنشاء MCQs جديدة تركز على الأخطاء...")
-    try:
-        generated = generate_mcqs_from_mistakes(mistakes, 10)
-        title, questions = generated.get("title", "MCQs for أخطائي"), generated.get("questions", [])
-        if not questions: raise RuntimeError("No questions generated.")
-
-        with session_lock:
-            user_sessions[sender_id] = {
-                "state": "QUIZ_DRAFT",
-                "draft_quiz": {"title": title, "questions": questions},
-                "source_filename": "Mistakes",
-                "parent_quiz_id": parent_quiz_id
-            }
-        quiz_preview(sender_id, {"title": title, "questions": questions})
-    except Exception:
-        traceback.print_exc()
-        send_message(sender_id, "❌ تعذر إنشاء MCQs من الأخطاء.")
 
 def show_wallet(sender_id, page=0):
     quizzes = database.get_user_quizzes(sender_id)
@@ -921,8 +973,9 @@ def show_wallet(sender_id, page=0):
         lines.append(f"▪ {i}. {q['title']}")
         options.append(str(i))
 
-    if end < len(quizzes): options.append("التالي")
-    options.extend(["رجوع", "الخروج"])
+    if end < len(quizzes):
+        options.append("التالي")
+    options.extend(["نقل", "رجوع", "الخروج"])
 
     with session_lock:
         session = user_sessions.get(sender_id, {})
@@ -930,6 +983,7 @@ def show_wallet(sender_id, page=0):
         user_sessions[sender_id] = session
 
     send_quick_replies(sender_id, "\n".join(lines), options[:13])
+
 
 def show_explanations_wallet(sender_id, page=0):
     exps = database.get_user_explanations(sender_id)
@@ -945,8 +999,9 @@ def show_explanations_wallet(sender_id, page=0):
         lines.append(f"▪ {i}. {exp['title']}")
         options.append(str(i))
 
-    if end < len(exps): options.append("التالي")
-    options.extend(["رجوع", "الخروج"])
+    if end < len(exps):
+        options.append("التالي")
+    options.extend(["نقل", "رجوع", "الخروج"])
 
     with session_lock:
         session = user_sessions.get(sender_id, {})
@@ -954,13 +1009,20 @@ def show_explanations_wallet(sender_id, page=0):
         user_sessions[sender_id] = session
 
     send_quick_replies(sender_id, "\n".join(lines), options[:13])
+
+
 # ============================================================
 # TEXT HANDLER
 # ============================================================
+
 def handle_text(sender_id, text):
     text = (text or "").strip()
-    if not text: return
-    # استيراد اختبار مشترك
+    if not text:
+        return
+
+    if handle_active_transfer(sender_id, text):
+        return
+
     if text.startswith("استيراد"):
         parts = text.split(maxsplit=1)
 
@@ -1007,7 +1069,7 @@ def handle_text(sender_id, text):
             }
 
         return
-        
+
     if text in ("المحفظة", "wallet"):
         with session_lock:
             user_sessions[sender_id] = user_sessions.get(sender_id, {})
@@ -1041,6 +1103,9 @@ def handle_text(sender_id, text):
         return
 
     if session and session.get("state") == "WAITING_EXPLANATION_SELECTION":
+        if text == "نقل":
+            start_transfer_menu(sender_id, "explanations")
+            return
         if text == "التالي":
             show_explanations_wallet(sender_id, session.get("explanation_page", 0) + 1)
             return
@@ -1074,7 +1139,6 @@ def handle_text(sender_id, text):
             else:
                 send_message(sender_id, "❌ الرقم غير صحيح.")
             return
-
     if session and session.get("state") == "EXPLANATION_SELECTED":
         exp_id = session.get("selected_explanation_id")
         exp = database.get_explanation(exp_id, sender_id)
@@ -1098,7 +1162,7 @@ def handle_text(sender_id, text):
                 for msg in messages:
                     send_message(sender_id, msg)
                     time.sleep(3)
-            
+
             with session_lock:
                 user_sessions[sender_id]["state"] = "EXPLANATION_READING_MENU"
             send_quick_replies(
@@ -1126,7 +1190,7 @@ def handle_text(sender_id, text):
 
     if session and session.get("state") == "EXPLANATION_READING_MENU":
         exp_id = session.get("selected_explanation_id")
-        
+
         if text == "رجوع":
             exp = database.get_explanation(exp_id, sender_id)
             with session_lock:
@@ -1230,13 +1294,17 @@ def handle_text(sender_id, text):
         return
 
     if session and session.get("state") == "IMAGE_SESSION":
-        if text == "التالي": send_next_batch(sender_id)
+        if text == "التالي":
+            send_next_batch(sender_id)
         elif text == "إنهاء":
             cleanup_session(sender_id)
             send_message(sender_id, "✅ تم إنهاء إرسال الصور.")
         return
 
     if session and session.get("state") == "WALLET_MCQS":
+        if text == "نقل":
+            start_transfer_menu(sender_id, "quizzes")
+            return
         if text == "التالي":
             show_wallet(sender_id, session.get("wallet_page", 0) + 1)
             return
@@ -1255,7 +1323,7 @@ def handle_text(sender_id, text):
             if 1 <= num <= len(items):
                 quiz_id = items[num - 1]["id"]
                 quiz_title = items[num - 1]["title"]
-                
+
                 mistake_quiz = database.get_mistake_quiz_by_parent(quiz_id, sender_id)
                 options = ["بدء جديد", "إستئناف", "الأخطاء", "مشاركة الاختبار"]
                 if mistake_quiz:
@@ -1306,7 +1374,7 @@ def handle_text(sender_id, text):
                 send_message(sender_id, "❌ الاختبار غير موجود.")
                 return
             mistakes = build_mistakes(quiz, attempt)
-            
+
             details_msg = (
                 f"📊 تفاصيل آخر محاولة:\n"
                 f"▪️ تاريخ آخر محاولة: {attempt.get('updated_at', 'غير محدد')}\n"
@@ -1322,11 +1390,11 @@ def handle_text(sender_id, text):
                 send_message(sender_id, "🎉 لا توجد أخطاء في هذا الاختبار.")
                 send_quick_replies(sender_id, "📌 ما الخطوة التالية؟", ["رجوع", "الخروج"])
                 return
-            
+
             lines = ["I want to study my mistakes from this MCQ quiz.\n", "MY MISTAKES:\n"]
             for num, m in enumerate(mistakes, start=1):
                 lines.append(f"{num}. {m['question']}\nOptions: {m['options']}\nMy answer: {m['student_answer']}\nCorrect answer: {m['correct_answer']}\nExplanation: {m['explanation']}\n")
-            
+
             send_message(sender_id, "\n".join(lines))
             time.sleep(0.5)
             send_quick_replies(sender_id, "📌 ما الخطوة التالية؟", ["Make MCQs for أخطائي", "رجوع", "الخروج"])
@@ -1359,9 +1427,12 @@ def handle_text(sender_id, text):
                 with conn.cursor() as cur:
                     cur.execute("SELECT id FROM quiz_attempts WHERE sender_id = %s AND status = 'stopped' ORDER BY updated_at DESC LIMIT 1", (sender_id,))
                     row = cur.fetchone()
-            finally: conn.close()
-            if row: resume_quiz(sender_id, database.get_attempt(row[0], sender_id))
-            else: send_message(sender_id, "❌ لا يوجد اختبار يمكن مواصلته.")
+            finally:
+                conn.close()
+            if row:
+                resume_quiz(sender_id, database.get_attempt(row[0], sender_id))
+            else:
+                send_message(sender_id, "❌ لا يوجد اختبار يمكن مواصلته.")
         else:
             resume_quiz(sender_id, attempt)
         return
@@ -1372,8 +1443,10 @@ def handle_text(sender_id, text):
 
     if text == "إيقاف":
         attempt = database.get_active_attempt(sender_id)
-        if attempt: stop_quiz(sender_id, attempt)
-        else: send_message(sender_id, "لا يوجد اختبار نشط.")
+        if attempt:
+            stop_quiz(sender_id, attempt)
+        else:
+            send_message(sender_id, "لا يوجد اختبار نشط.")
         return
 
     if text == "Make prompt":
@@ -1390,26 +1463,32 @@ def handle_text(sender_id, text):
             with conn.cursor() as cur:
                 cur.execute("SELECT quiz_id FROM quiz_attempts WHERE sender_id = %s ORDER BY updated_at DESC LIMIT 1", (sender_id,))
                 row = cur.fetchone()
-        finally: conn.close()
-        if row: start_quiz(sender_id, row[0])
-        else: send_message(sender_id, "❌ لا يوجد اختبار لإعادته.")
+        finally:
+            conn.close()
+        if row:
+            start_quiz(sender_id, row[0])
+        else:
+            send_message(sender_id, "❌ لا يوجد اختبار لإعادته.")
         return
 
     if session and session.get("state") == "QUIZ_DRAFT":
         draft = session.get("draft_quiz")
-        if not draft: return
+        if not draft:
+            return
         if text == "تغيير الاسم":
-            with session_lock: user_sessions[sender_id]["state"] = "WAITING_QUIZ_NAME"
+            with session_lock:
+                user_sessions[sender_id]["state"] = "WAITING_QUIZ_NAME"
             send_message(sender_id, "✏️ أرسل الاسم الجديد للاختبار.")
             return
         if text == "حفظ":
             parent_id = session.get("parent_quiz_id")
             quiz_id = database.save_quiz(sender_id, draft["title"], draft["questions"], session.get("source_filename", ""), parent_quiz_id=parent_id)
-            with session_lock: user_sessions[sender_id] = {"state": "SAVED_QUIZ", "saved_quiz_id": quiz_id}
+            with session_lock:
+                user_sessions[sender_id] = {"state": "SAVED_QUIZ", "saved_quiz_id": quiz_id}
             send_quick_replies(
-    sender_id,
-    f"✅ تم حفظ الاختبار.\n\n📌 {draft['title']}",
-    ["بدء الاختبار", "مشاركة الاختبار", "إنهاء"]
+                sender_id,
+                f"✅ تم حفظ الاختبار.\n\n📌 {draft['title']}",
+                ["بدء الاختبار", "مشاركة الاختبار", "إنهاء"]
             )
             return
         if text == "بدء الاختبار":
@@ -1421,6 +1500,7 @@ def handle_text(sender_id, text):
             cleanup_session(sender_id)
             send_message(sender_id, "🗑️ تم حذف الاختبار الحالي.")
             return
+
     if session and session.get("state") == "WAITING_QUIZ_NAME":
         new_title = text[:100]
         with session_lock:
@@ -1523,7 +1603,7 @@ def handle_text(sender_id, text):
             send_message(sender_id, "❓ كم سؤال MCQ تريد؟\n\nأرسل رقماً مثل:\n▪️ 10\n▪️ 20\n▪️ 30")
             return
 
-    if session and session.get("state") == "WAITING_EXPLANATION_SAVE_NAME":
+     if session and session.get("state") == "WAITING_EXPLANATION_SAVE_NAME":
         title = text[:100]
         messages = session.get("current_explanation_messages", ["شرح الملف"])
         database.save_explanation(sender_id, title, messages)
@@ -1709,6 +1789,7 @@ def handle_text(sender_id, text):
 
     send_message(sender_id, "👋 مرحباً.\n\n📌 أرسل ملف PDF أو PPT أو PPTX للبدء.\n\n📚 أو اكتب «المحفظة» للوصول إلى الاختبارات والشروحات المحفوظة.")
 
+
 def generate_explanation_from_file(file_path):
     prompt = """
 أنت خبير أكاديمي وطبي. اقرأ الملف المرفق جيداً وأعطني شرحاً شاملاً، منظماً، وسهل الفهم لمحتوى الملف.
@@ -1736,11 +1817,14 @@ def generate_explanation_from_file(file_path):
                         last_error = exc
                         continue
             finally:
-                try: client.files.delete(name=uploaded.name)
-                except Exception: pass
+                try:
+                    client.files.delete(name=uploaded.name)
+                except Exception:
+                    pass
         except Exception as exc:
             last_error = exc
     raise RuntimeError(f"Explanation generation failed: {last_error}")
+
 # ============================================================
 # WEBHOOKS & ROUTING
 # ============================================================
@@ -1749,11 +1833,13 @@ def generate_explanation_from_file(file_path):
 def home():
     return "Messenger Bot is running."
 
+
 @app.route("/webhook", methods=["GET"])
 def verify():
     if request.args.get("hub.mode") == "subscribe" and request.args.get("hub.verify_token") == VERIFY_TOKEN:
         return request.args.get("hub.challenge"), 200
     return "Verification failed", 403
+
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
@@ -1765,11 +1851,13 @@ def webhook():
         for entry in data.get("entry", []):
             for event in entry.get("messaging", []):
                 sender_id = event.get("sender", {}).get("id")
-                if not sender_id: continue
+                if not sender_id:
+                    continue
 
                 database.save_user(sender_id, get_facebook_name(sender_id))
                 message = event.get("message", {})
-                if not message or message.get("is_echo"): continue
+                if not message or message.get("is_echo"):
+                    continue
 
                 text = message.get("text")
                 if text:
@@ -1789,8 +1877,10 @@ def webhook():
         traceback.print_exc()
         return "EVENT_RECEIVED", 200
 
-if __name__ == "__main__":
-    try: database.init_db()
-    except Exception: traceback.print_exc()
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
 
+if __name__ == "__main__":
+    try:
+        database.init_db()
+    except Exception:
+        traceback.print_exc()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
