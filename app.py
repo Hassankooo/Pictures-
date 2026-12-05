@@ -713,6 +713,121 @@ def answer_question(sender_id, choice):
 # ============================================================
 # MISTAKES & WALLET
 # ============================================================
+LINKED_TRANSFER_ACCOUNTS = [
+    ("39652047181110086", "Hasko"),
+    ("28784219324599953", "Hassanmuhammad Alamin l."),
+    ("29539814742279786", "حسن محمد الامين"),
+]
+
+def parse_transfer_indices(text, max_len):
+    cleaned = (text or "").strip().lower()
+    trans_map = str.maketrans("٠١٢٣٤٥٦٧٨٩،", "0123456789,,")
+    cleaned = cleaned.translate(trans_map)
+    if cleaned in ("all", "الكل", "*"):
+        return list(range(max_len))
+    nums = [int(x) for x in re.findall(r"\d+", cleaned)]
+    result = []
+    seen = set()
+    for n in nums:
+        idx = n - 1
+        if 0 <= idx < max_len and idx not in seen:
+            seen.add(idx)
+            result.append(idx)
+    return result
+
+def start_transfer_menu(sender_id, item_type):
+    if item_type == "quizzes":
+        items = database.get_all_user_quizzes_for_transfer(sender_id)
+        if not items:
+            send_quick_replies(sender_id, "❌ لا توجد كويزات في حسابك لنقلها.", ["رجوع", "الخروج"])
+            return
+        ordered_ids = [item["id"] for item in items]
+        database.set_transfer_session(sender_id, "quizzes", "awaiting_indices", ordered_ids)
+        lines = ["📤 اختر أرقام الكويزات التي تريد نقلها (مثال: 1, 2, 5 أو اكتب: الكل):"]
+        for idx, item in enumerate(items, start=1):
+            lines.append(f"{idx}) {item['title']}")
+        send_quick_replies(sender_id, "\n".join(lines), ["الكل", "إلغاء"])
+    else:
+        items = database.get_all_user_explanations_for_transfer(sender_id)
+        if not items:
+            send_quick_replies(sender_id, "❌ لا توجد شروحات في حسابك لنقلها.", ["رجوع", "الخروج"])
+            return
+        ordered_ids = [item["id"] for item in items]
+        database.set_transfer_session(sender_id, "explanations", "awaiting_indices", ordered_ids)
+        lines = ["📤 اختر أرقام الشروحات التي تريد نقلها (مثال: 1, 2, 5 أو اكتب: الكل):"]
+        for idx, item in enumerate(items, start=1):
+            page = item.get("last_read_page") or 0
+            lines.append(f"{idx}) {item['title']} (صفحة {page})")
+        send_quick_replies(sender_id, "\n".join(lines), ["الكل", "إلغاء"])
+
+def handle_active_transfer(sender_id, text):
+    session = database.get_transfer_session(sender_id)
+    if not session:
+        return False
+
+    cleaned = (text or "").strip()
+    if cleaned in ("إلغاء", "الغاء", "cancel"):
+        database.clear_transfer_session(sender_id)
+        send_quick_replies(sender_id, "❎ تم إلغاء عملية النقل.", ["المحفظة", "الخروج"])
+        return True
+
+    step = session["step"]
+    item_type = session["item_type"]
+
+    if step == "awaiting_indices":
+        ordered_ids = session["selected_ids"]
+        chosen_indices = parse_transfer_indices(cleaned, len(ordered_ids))
+        if not chosen_indices:
+            send_message(sender_id, "❌ لم أفهم الأرقام. أرسل أرقاماً صحيحة مثل: 1, 2, 5 أو اكتب: الكل")
+            return True
+
+        chosen_record_ids = [ordered_ids[i] for i in chosen_indices]
+        database.set_transfer_session(sender_id, item_type, "awaiting_target", chosen_record_ids)
+
+        lines = ["إلى أي حساب تريد النقل؟ أرسل رقمه (1 أو 2 أو 3):"]
+        for idx, (acc_id, acc_name) in enumerate(LINKED_TRANSFER_ACCOUNTS, start=1):
+            lines.append(f"{idx}) {acc_id} بإسم {acc_name}")
+        send_quick_replies(sender_id, "\n".join(lines), ["1", "2", "3", "إلغاء"])
+        return True
+
+    if step == "awaiting_target":
+        trans_map = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+        t = cleaned.translate(trans_map)
+        m = re.search(r"\b([123])\b", t)
+        if not m:
+            send_message(sender_id, "❌ الرجاء اختيار رقم الحساب: 1 أو 2 أو 3.")
+            return True
+
+        target_idx = int(m.group(1)) - 1
+        target_sender_id, target_name = LINKED_TRANSFER_ACCOUNTS[target_idx]
+        record_ids = session["selected_ids"]
+
+        if target_sender_id == sender_id:
+            database.clear_transfer_session(sender_id)
+            send_quick_replies(sender_id, "ℹ️ العناصر موجودة بالفعل في هذا الحساب.", ["المحفظة", "الخروج"])
+            return True
+
+        if item_type == "quizzes":
+            moved_q, moved_a = database.transfer_quizzes_to_account(sender_id, target_sender_id, record_ids)
+            database.clear_transfer_session(sender_id)
+            send_quick_replies(
+                sender_id,
+                f"✅ تم نقل {moved_q} كويز و {moved_a} محاولة/استئناف بنجاح\n"
+                f"إلى الحساب:\n{target_sender_id} بإسم {target_name}",
+                ["المحفظة", "الخروج"]
+            )
+        else:
+            moved_e = database.transfer_explanations_to_account(sender_id, target_sender_id, record_ids)
+            database.clear_transfer_session(sender_id)
+            send_quick_replies(
+                sender_id,
+                f"✅ تم نقل {moved_e} شرح بكامل تفاصيله وتقدمه وملاحظاته بنجاح\n"
+                f"إلى الحساب:\n{target_sender_id} بإسم {target_name}",
+                ["المحفظة", "الخروج"]
+            )
+        return True
+
+    return False
 
 def make_mistakes_prompt(sender_id):
     attempt = database.get_active_attempt(sender_id)
