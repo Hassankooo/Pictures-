@@ -1027,6 +1027,64 @@ def resume_quiz(sender_id, attempt):
     )
     show_question(sender_id, database.get_attempt(attempt["id"], sender_id))
 
+def previous_question(sender_id):
+    attempt = database.get_active_attempt(sender_id)
+
+    if not attempt:
+        send_message(sender_id, "❌ لا يوجد اختبار نشط.")
+        return
+
+    current_index = int(attempt["current_index"])
+
+    if current_index <= 0:
+        send_message(sender_id, "⚠️ أنت بالفعل في السؤال الأول.")
+        show_question(sender_id, attempt)
+        return
+
+    # السؤال السابق هو آخر سؤال تمت الإجابة عليه
+    previous_index = current_index - 1
+
+    answers = attempt.get("answers", [])
+
+    # البحث عن إجابة السؤال السابق وحذفها
+    previous_answer = None
+
+    for i in range(len(answers) - 1, -1, -1):
+        if answers[i].get("index") == previous_index:
+            previous_answer = answers.pop(i)
+            break
+
+    # إعادة تصحيح الإحصائيات بعد حذف الإجابة
+    if previous_answer:
+        result = previous_answer.get("result")
+
+        if result == "correct":
+            attempt["correct_count"] = max(0, attempt["correct_count"] - 1)
+
+        elif result == "wrong":
+            attempt["wrong_count"] = max(0, attempt["wrong_count"] - 1)
+
+        elif result == "unanswered":
+            attempt["unanswered_count"] = max(
+                0, attempt["unanswered_count"] - 1
+            )
+
+    # العودة إلى السؤال السابق
+    attempt["current_index"] = previous_index
+
+    database.update_attempt(
+        attempt["id"],
+        sender_id,
+        attempt["current_index"],
+        attempt["correct_count"],
+        attempt["wrong_count"],
+        attempt["unanswered_count"],
+        answers,
+        "active"
+    )
+
+    show_question(sender_id, attempt)
+
 
 def answer_question(sender_id, choice):
     attempt = database.get_active_attempt(sender_id)
