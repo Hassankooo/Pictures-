@@ -815,7 +815,11 @@ def show_question(sender_id, attempt):
 
     q = questions[index]
     text = f"📌 السؤال ({index + 1} من {len(questions)}):\n\n{q.get('question', '')}\n\n🌀 A. {q['options']['A']}\n🌀 B. {q['options']['B']}\n🌀 C. {q['options']['C']}\n🌀 D. {q['options']['D']}"
-    send_quick_replies(sender_id, text, ["A", "B", "C", "D", "لا أعرف", "تنجيم", "تزييت", "إيقاف"])
+    send_quick_replies(
+    sender_id,
+    text,
+    ["A", "B", "C", "D", "لا أعرف", "رجوع", "تنجيم", "تزييت", "إيقاف"]
+)
 
 
 def star_current_question(sender_id):
