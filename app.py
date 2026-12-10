@@ -1967,6 +1967,10 @@ def handle_text(sender_id, text):
             resume_quiz(sender_id, attempt)
         return
 
+    if text == "رجوع":
+        previous_question(sender_id)
+        return
+
     if text in ("A", "B", "C", "D", "لا أعرف"):
         answer_question(sender_id, text)
         return
